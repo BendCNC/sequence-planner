@@ -228,7 +228,11 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
   // Centre the finger stop face on the face it touches (R may go negative).
   const faces=setup.stationY.map(y=>rearFaceZRange(scene.bodies,{minY:y+face.minY,maxY:y+face.maxY})).filter(Boolean);
   const rear=faces.length?faces.reduce((a,b)=>b.edgeX>a.edgeX?b:a):null;
-  const nominal=rear?rear.centerZ:scene.placement.neutralHeight;
+  // The original finger touches only with its tongue tip: a tall rear face
+  // (vertical side tabs merged with the flat edge) cannot be centred on, the
+  // tip must gauge the flat sheet edge at the sheet height.
+  const tipOnly=!!definition.contactFeatures.lowerTip;
+  const nominal=rear&&!tipOnly?rear.centerZ:scene.placement.neutralHeight;
   // R = height of the finger stop-face bottom above the die top (in):
   // R = 0 is the finger sliding on the die.
   const dies=scene.bodies.filter(b=>b.kind==='die').map(b=>meshBounds(b.positions));
@@ -250,7 +254,7 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
   }
   // Prefer the largest rear-facing face the finger can reach: centre on it
   // and accept only when the finger actually stops on that face.
-  if(rear){
+  if(rear&&!tipOnly){
     const big=rearFacingFaces(scene.bodies,{minY:setup.stationY[0]+face.minY,maxY:setup.stationY.at(-1)+face.maxY});
     for(const f of big.slice(0,4)){
       if(f.heightMm<=rear.maxZ-rear.minZ+1e-6)break;
