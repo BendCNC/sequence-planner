@@ -232,7 +232,10 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
   // (vertical side tabs merged with the flat edge) cannot be centred on, the
   // tip must gauge the flat sheet edge at the sheet height.
   const tipOnly=!!definition.contactFeatures.lowerTip;
-  const nominal=rear&&!tipOnly?rear.centerZ:scene.placement.neutralHeight;
+  // A rear face taller than the stop face (sheet plus a standing wall): sit
+  // the stop face on its bottom so it also touches the sheet, not only the wall.
+  const faceH=face.maxZ-face.minZ;
+  const nominal=!rear||tipOnly?scene.placement.neutralHeight:rear.maxZ-rear.minZ>faceH?rear.minZ+faceH/2:rear.centerZ;
   // R = height of the finger stop-face bottom above the die top (in):
   // R = 0 is the finger sliding on the die.
   const dies=scene.bodies.filter(b=>b.kind==='die').map(b=>meshBounds(b.positions));
@@ -241,7 +244,16 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
     return Math.round((mode==='nonneg'?Math.max(0,v):v)*1e4)/1e4;};
   const tag=(r,clamp)=>({...r,touchedFaceZ:rear?{minZ:rear.minZ,maxZ:rear.maxZ}:null,
     rPositionIn:rIn(r,clamp)??r.rPositionIn});
-  const run=z=>gaugeAtHeight({scene,definition,setup,park,stepMm,clearanceMm,referenceZ:z});
+  const run=(z,reference='lower')=>gaugeAtHeight({scene,definition,setup,park,stepMm,clearanceMm,referenceZ:z,reference});
+  // Long rear flange: the sheet rests on the upper finger ledge and its rear
+  // edge stops on the upper face (settings.upperFingerMinFlangeMm, 0 = off).
+  const upper=definition.contactFeatures.upper,minUpper=settings.upperFingerMinFlangeMm;
+  if(rear&&minUpper>0&&rear.edgeX>=minUpper&&Number.isFinite(upper?.supportSurfaceZ)){
+    // Collision mesh is padded ~0.015 mm over the nominal ledge.
+    const baseZ=rear.minZ-clearanceMm-.05-upper.supportSurfaceZ;
+    const r=run(baseZ+(upper.minZ+upper.maxZ)/2,'upper');
+    if(r.status==='SAMPLE_CLEAR'&&r.contactCount>0)return tag({...r,referenceMethod:'UPPER_FINGER',fingerReference:'upper'});
+  }
   // Rear edge inside the die footprint: the finger slides on the die top
   // (R = 0) and touches the sheet there, holding the bend axis.
   if(rear&&dies.length){
@@ -290,10 +302,10 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
   }
   return tag({...first,referenceHeightsTriedMm:tried});
 }
-function gaugeAtHeight({scene,definition,setup,park,stepMm,clearanceMm,referenceZ}){
+function gaugeAtHeight({scene,definition,setup,park,stepMm,clearanceMm,referenceZ,reference='lower'}){
   if(!(stepMm>0)||!Number.isFinite(stepMm))throw new RangeError('Invalid backgauge sample step.');
   if(!Number.isFinite(clearanceMm)||clearanceMm<0)throw new RangeError('Invalid clearance/tolerance');
-  const face=definition.contactFeatures.lower,gapMm=.3;
+  const face=definition.contactFeatures[reference],gapMm=.3;
   const baseZ=referenceZ-(face.minZ+face.maxZ)/2;
   const witnesses=setup.stationY.map(y=>rearEdgeWitness(scene.bodies,{minY:y+face.minY,maxY:y+face.maxY,minZ:baseZ+face.minZ,maxZ:baseZ+face.maxZ}));
   const valid=witnesses.filter(Boolean),edgeX=valid.length?Math.max(...valid.map(w=>w.point[0])):null;
