@@ -104,6 +104,19 @@ export function rearFacingFaces(bodies,window,tolX=.1,sign=1){
 }
 
 export const FINGER_DIE_GAP_MM=.5;
+/** Usable lateral finger travel, centred on the bed (Y=0): 29 in between the
+ * press side frames minus 1 in per side for the finger slider = 27 in. The
+ * whole finger body must stay inside it. */
+export const FINGER_TRAVEL_MM=27*25.4;
+export function clampToFingerTravel(stationY,definition,travelMm=FINGER_TRAVEL_MM){
+  if(!(travelMm>0))return stationY;
+  const mesh=definition.collisionMesh??definition.mesh,face=definition.contactFeatures.lower;
+  let lo=face.minY,hi=face.maxY;
+  if(mesh?.positions)for(let i=1;i<mesh.positions.length;i+=3){lo=Math.min(lo,mesh.positions[i]);hi=Math.max(hi,mesh.positions[i]);}
+  const min=-travelMm/2-lo,max=travelMm/2-hi;
+  if(min>max)return stationY.map(()=>0);
+  return stationY.map(y=>Math.min(max,Math.max(min,y)));
+}
 
 export function backgaugeSettings(settings={}){
   const separationMm=settings.separationMm??100,centerYmm=settings.centerYmm??0;
@@ -210,6 +223,7 @@ export function planBackgaugeOnPanel(args,panelId,maxTries=8){
 function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bodies),stepMm=2,clearanceMm=.15}){
   const auto=settings.fixedStations?null:autoFingerLayout(scene.bodies,definition,settings.fingerGapMm??FINGER_GAP_MM);
   const setup=auto?{...backgaugeSettings({}),...auto}:backgaugeSettings(settings);
+  setup.stationY=clampToFingerTravel(setup.stationY,definition,settings.fingerTravelMm??FINGER_TRAVEL_MM);
   const face=definition.contactFeatures.lower;
   // Centre the finger stop face on the face it touches (R may go negative).
   const faces=setup.stationY.map(y=>rearFaceZRange(scene.bodies,{minY:y+face.minY,maxY:y+face.maxY})).filter(Boolean);
