@@ -302,16 +302,50 @@ function planBackgaugeAt({scene,definition,settings={},park=parkingPose(scene.bo
   }
   return tag({...first,referenceHeightsTriedMm:tried});
 }
+/** Y/Z extent of part material within tolX of edgeX inside the window. */
+function rearBand(bodies,window,edgeX,tolX=.05){
+  const b={minY:Infinity,maxY:-Infinity,minZ:Infinity,maxZ:-Infinity};
+  for(const body of bodies.filter(part))for(let i=0;i<body.triangles.length;i+=3){
+    if(outsideY(body,i,window))continue;
+    let poly=trianglePoints(body,i);
+    for(const [axis,lo,hi]of [[1,window.minY,window.maxY],[2,window.minZ,window.maxZ]]){poly=clip(poly,axis,lo,true);poly=clip(poly,axis,hi,false);}
+    poly=clip(poly,0,edgeX-tolX,true);
+    for(const p of poly){b.minY=Math.min(b.minY,p[1]);b.maxY=Math.max(b.maxY,p[1]);b.minZ=Math.min(b.minZ,p[2]);b.maxZ=Math.max(b.maxZ,p[2]);}
+  }
+  return Number.isFinite(b.minY)?b:null;
+}
+/** Frontmost (min X) local finger-mesh point inside a world Y/Z band. */
+function frontmostX(mesh,y,z,band){
+  let m=Infinity;const p=mesh.positions,t=mesh.triangles;
+  for(let i=0;i<t.length;i+=3){
+    let poly=[0,1,2].map(k=>{const a=3*t[i+k];return[p[a],p[a+1]+y,p[a+2]+z];});
+    for(const [axis,lo,hi]of [[1,band.minY,band.maxY],[2,band.minZ,band.maxZ]]){poly=clip(poly,axis,lo,true);poly=clip(poly,axis,hi,false);}
+    for(const q of poly)m=Math.min(m,q[0]);
+  }
+  return Number.isFinite(m)?m:null;
+}
 function gaugeAtHeight({scene,definition,setup,park,stepMm,clearanceMm,referenceZ,reference='lower'}){
   if(!(stepMm>0)||!Number.isFinite(stepMm))throw new RangeError('Invalid backgauge sample step.');
   if(!Number.isFinite(clearanceMm)||clearanceMm<0)throw new RangeError('Invalid clearance/tolerance');
   const face=definition.contactFeatures[reference],gapMm=.3;
   const baseZ=referenceZ-(face.minZ+face.maxZ)/2;
   const witnesses=setup.stationY.map(y=>rearEdgeWitness(scene.bodies,{minY:y+face.minY,maxY:y+face.maxY,minZ:baseZ+face.minZ,maxZ:baseZ+face.maxZ}));
-  const valid=witnesses.filter(Boolean),edgeX=valid.length?Math.max(...valid.map(w=>w.point[0])):null;
-  const contact=edgeX===null?null:{lowerFaceX:edgeX+gapMm-face.planeX,baseZ};
-  const contacts=witnesses.map((w,index)=>({fingerId:index?'finger-right':'finger-left',witness:w,
-    used:Boolean(w&&Math.abs(w.point[0]-edgeX)<1e-5),nominalGapMm:w?edgeX+gapMm-w.point[0]:null}));
+  // The stop face is not flat across its width (original finger: only the
+  // tongue tip reaches planeX). Use the frontmost finger-mesh X inside the
+  // Y/Z band of the part's rear edge actually under each finger.
+  const fronts=witnesses.map((w,i)=>{
+    if(!w)return null;
+    const window={minY:setup.stationY[i]+face.minY,maxY:setup.stationY[i]+face.maxY,minZ:baseZ+face.minZ,maxZ:baseZ+face.maxZ};
+    const band=rearBand(scene.bodies,window,w.point[0]);
+    const mesh=i===1?definition.rightCollisionMesh??definition.collisionMesh:definition.collisionMesh;
+    const front=band&&mesh?frontmostX(mesh,setup.stationY[i],baseZ,band):null;
+    return front??face.planeX;
+  });
+  const need=witnesses.map((w,i)=>w?w.point[0]+gapMm-fronts[i]:-Infinity);
+  const valid=witnesses.filter(Boolean),lowerFaceX=valid.length?Math.max(...need):null;
+  const contact=lowerFaceX===null?null:{lowerFaceX,baseZ};
+  const contacts=witnesses.map((w,index)=>{const g=w?lowerFaceX+fronts[index]-w.point[0]:null;
+    return{fingerId:index?'finger-right':'finger-left',witness:w,used:Boolean(w&&Math.abs(g-gapMm)<1e-5),nominalGapMm:g};});
   const result={...setup,definitionId:definition.id,park,contact,contacts,referenceZ,referenceMethod:'BEND_HEIGHT',contactCount:contacts.filter(c=>c.used).length,
     status:contact?'PENDING':'NO_REFERENCE_EDGE',keyframes:[],samplesChecked:0,maxStepMm:stepMm,
     numericalStandOffMm:gapMm,continuousCollisionDetection:false,squarenessVerified:false,
