@@ -288,6 +288,23 @@ export function preferGaugeFaceOrientation(model,catalog,sequence,options,onProg
   }
 }
 
+/** X back-off (mm) so the gauged fingers clear this stage's bend sweep: one
+ * vertex pass over the stage fold-sample bodies, no new collision search. Only
+ * part vertices inside the finger Y/Z windows count. */
+export function fingerSweepRetractMm(bg,definition,bodies){
+  if(bg?.status!=='SAMPLE_CLEAR'||!bg.contact)return null;
+  let lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+  const m=definition.collisionMesh.positions;
+  for(let i=0;i<m.length;i+=3)for(let a=0;a<3;a++){lo[a]=Math.min(lo[a],m[i+a]);hi[a]=Math.max(hi[a],m[i+a]);}
+  const frontX=bg.contact.lowerFaceX+lo[0],zMin=bg.contact.baseZ+lo[2],zMax=bg.contact.baseZ+hi[2];
+  let reach=-Infinity;
+  for(const b of bodies){if(b.kind!=='panel'&&b.kind!=='band')continue;const p=b.positions;
+    for(let i=0;i<p.length;i+=3){const z=p[i+2];if(z<zMin||z>zMax)continue;
+      if(!bg.stationY.some(y=>p[i+1]>=y+lo[1]&&p[i+1]<=y+hi[1]))continue;
+      if(p[i]>reach)reach=p[i];}}
+  return Number.isFinite(reach)?Math.max(0,reach-frontX):0;
+}
+
 export function checkSequenceBackgauge(model,catalog,result,options,onProgress=()=>{}){
   if(options.backgauge&&result.completeGeometricRouteSampleClear){
     onProgress({phase:'checking-backgauge'});
@@ -312,6 +329,8 @@ export function checkSequenceBackgauge(model,catalog,result,options,onProgress=(
       const common=auto?.[i]?.widestSpacing?null:planBackgauge({scene:entries[i],definition:catalog.fingerDefinition,settings,park});
       stage.backgauge=!common?auto[i]:auto&&auto[i].status==='SAMPLE_CLEAR'&&
         (common.status!=='SAMPLE_CLEAR'||auto[i].contactCount>common.contactCount)?auto[i]:common;
+      stage.backgauge.retractMm=fingerSweepRetractMm(stage.backgauge,catalog.fingerDefinition,
+        stage.foldSamples.flatMap(sample=>sceneWithAmounts(model,catalog,stage.config,sample.amounts).bodies));
       // Machine-pose authority for replay: mean X of every panel at stage
       // entry (mm from the bend line, +X toward the backgauge).
       stage.panelX=Object.fromEntries(entries[i].bodies.filter(b=>b.kind==='panel').map(b=>{
